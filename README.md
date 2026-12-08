@@ -1,6 +1,17 @@
-# ue-codegraph-mcp
+# ue-codegraph-mcp (Antigravity Edition)
 
 **MCP server for indexing and querying Unreal Engine C++ codebases.**
+
+> **Antigravity (`agy`) quick start** (`antigravity` branch):
+> ```powershell
+> git clone -b antigravity https://github.com/YomenStyle/ue-codegraph-mcp.git
+> cd ue-codegraph-mcp
+> .\setup.bat
+> powershell -ExecutionPolicy Bypass -File tools\install-agent.ps1 -Client Antigravity
+> # or install as a native Antigravity plugin (after npm link in setup.bat):
+> agy plugin install .
+> ```
+> Both `main` and `antigravity` carry the skill and plugin files; see `main` for the general branch.
 
 Indexes your UE project's `Source/` directory into a local SQLite database and exposes 17 MCP tools so AI coding agents (Claude Code, Antigravity, etc.) can answer questions about call graphs, class structure, `#include` dependencies, and Blueprint-exposed symbols — without reading raw files every time.
 
