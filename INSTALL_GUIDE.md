@@ -1,7 +1,7 @@
 # UE CodeGraph MCP — 설치 및 사용 가이드
 
 Unreal Engine C++ 코드베이스를 SQLite DB에 인덱싱하고,
-Claude Code에서 호출 그래프·클래스 분석·include 의존성 등을 조회하는 MCP 서버입니다.
+Claude Code와 Antigravity(`agy`)에서 호출 그래프·클래스 분석·include 의존성 등을 조회하는 MCP 서버입니다.
 
 ---
 
@@ -11,7 +11,7 @@ Claude Code에서 호출 그래프·클래스 분석·include 의존성 등을 �
 |------|------|-----------|
 | **Node.js** | **22 LTS** | `node --version` |
 | **npm** | 9 이상 | `npm --version` |
-| **Claude Code** | 최신 | `claude --version` |
+| **Claude Code** / **Antigravity (`agy`)** | 최신 | `claude --version` / `agy --version` |
 
 > **중요:** Node.js **22 LTS** 버전을 사용하세요.
 > v25 등 Current(홀수) 버전은 tree-sitter 네이티브 모듈과 호환되지 않아 파싱이 실패합니다.
@@ -139,6 +139,39 @@ claude
 - "DamageMyPlayer에서 SetHP까지 호출 경로 추적해줘"
 - "UAMirLuaManager 클래스 분석해줘"
 - "AMirCharacter.h를 include하는 파일들 알려줘"
+
+---
+
+## Antigravity에서 사용하기
+
+### MCP 서버 등록
+
+```powershell
+agy mcp add ue-codegraph node "C:\Tools\ue-codegraph-mcp\build\index.js"
+```
+
+> **경로는 본인의 설치 경로에 맞게 수정하세요.** `setup.bat` 실행 시 `agy`가 감지되면 자동 등록 여부를 묻습니다.
+
+등록 확인:
+
+```powershell
+agy mcp list
+```
+
+수동으로 `~/.gemini/config/mcp_config.json`에 추가할 수도 있습니다:
+
+```json
+{
+  "mcpServers": {
+    "ue-codegraph": {
+      "command": "node",
+      "args": ["C:\\Tools\\ue-codegraph-mcp\\build\\index.js"]
+    }
+  }
+}
+```
+
+새 Antigravity 세션을 시작하면 `ue-codegraph` 도구(`init_codebase`, `find_callers`, `analyze_class` 등)를 바로 사용할 수 있습니다.
 
 ---
 

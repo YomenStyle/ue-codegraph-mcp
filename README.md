@@ -2,7 +2,7 @@
 
 **MCP server for indexing and querying Unreal Engine C++ codebases.**
 
-Indexes your UE project's `Source/` directory into a local SQLite database and exposes 17 MCP tools so Claude Code can answer questions about call graphs, class structure, `#include` dependencies, and Blueprint-exposed symbols — without reading raw files every time.
+Indexes your UE project's `Source/` directory into a local SQLite database and exposes 17 MCP tools so AI coding agents (Claude Code, Antigravity, etc.) can answer questions about call graphs, class structure, `#include` dependencies, and Blueprint-exposed symbols — without reading raw files every time.
 
 ---
 
@@ -24,7 +24,7 @@ Indexes your UE project's `Source/` directory into a local SQLite database and e
 |---|---|---|
 | **Node.js** | **22 LTS** | `node --version` |
 | npm | 9+ | `npm --version` |
-| Claude Code | latest | `claude --version` |
+| Claude Code / Antigravity (`agy`) | latest | `claude --version` / `agy --version` |
 
 > **Use an even-numbered Node.js release (20, 22 LTS or 24).** Odd-numbered "Current" releases (v23, v25, etc.) are incompatible with tree-sitter's native bindings and will fail to parse files. Node 24 needs `better-sqlite3` 12+ (this repo ships 13); the older 11.x crashes the process under garbage collection on Node 24.
 
@@ -75,7 +75,9 @@ Done!
   Time: 32.5s
 ```
 
-### 4. Register with Claude Code
+### 4. Register with Claude Code / Antigravity
+
+#### Claude Code
 
 ```powershell
 claude mcp add -s user ue-codegraph node "C:\path\to\ue-codegraph-mcp\build\index.js"
@@ -83,11 +85,30 @@ claude mcp add -s user ue-codegraph node "C:\path\to\ue-codegraph-mcp\build\inde
 
 Verify with `claude mcp list`. Then start Claude Code in your project directory and run `/mcp` to confirm the server is connected.
 
+#### Antigravity (`agy`)
+
+```powershell
+agy mcp add ue-codegraph node "C:\path\to\ue-codegraph-mcp\build\index.js"
+```
+
+Verify with `agy mcp list`. Or add it manually to `~/.gemini/config/mcp_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "ue-codegraph": {
+      "command": "node",
+      "args": ["C:\\path\\to\\ue-codegraph-mcp\\build\\index.js"]
+    }
+  }
+}
+```
+
 ---
 
-## Usage in Claude Code
+## Usage in Claude Code / Antigravity
 
-Once registered, Claude automatically uses the MCP tools when you ask natural-language questions:
+Once registered, the agent automatically uses the MCP tools when you ask natural-language questions:
 
 ```
 "Find everything that calls SetHP"
@@ -237,8 +258,8 @@ scroll to zoom. Purple dot = carries a UE macro (`UCLASS`...), green dot = Bluep
 **Native build errors (`node-gyp`, `better-sqlite3`)**
 → Install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (C++ workload), then re-run `setup.bat`.
 
-**MCP server not visible in Claude Code**
-→ Confirm the path in `claude mcp list` is an absolute path. Restart Claude Code and run `/mcp`.
+**MCP server not visible in Claude Code / Antigravity**
+→ Confirm the path in `claude mcp list` or `agy mcp list` is an absolute path pointing to `build/index.js`. Restart your session and run `/mcp` (Claude Code) or check active MCP servers (Antigravity).
 
 ---
 

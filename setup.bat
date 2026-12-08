@@ -102,18 +102,18 @@ if %errorlevel% neq 0 (
     echo.
 )
 
-:: Step 4: mcp.json + indexing
-echo [4/4] Claude Code setup
+:: Step 4: mcp.json + indexing + Antigravity
+echo [4/4] Agent / MCP setup
 echo.
 
 set "MCP_PATH=%~dp0build\index.js"
 
 set /p UE_SOURCE_PATH="UE Source path (e.g. G:\MyProject\Source) [Enter to skip]: "
-if "!UE_SOURCE_PATH!"=="" goto :done
+if "!UE_SOURCE_PATH!"=="" goto :agy_setup
 
 if not exist "!UE_SOURCE_PATH!" (
     echo [ERROR] Path not found: !UE_SOURCE_PATH!
-    goto :done
+    goto :agy_setup
 )
 
 :: Source parent = project root
@@ -143,6 +143,22 @@ if /i "!DO_INDEX!"=="Y" (
     echo.
 )
 
+:agy_setup
+where agy >nul 2>&1
+if %errorlevel% equ 0 (
+    set /p DO_AGY="Register with Antigravity (agy mcp add)? (Y/N) [Y]: "
+    if /i "!DO_AGY!"=="" set DO_AGY=Y
+    if /i "!DO_AGY!"=="Y" (
+        call agy mcp add ue-codegraph node "!MCP_PATH!"
+        if !errorlevel! equ 0 (
+            echo [OK] Registered ue-codegraph in Antigravity.
+        ) else (
+            echo [WARN] agy mcp add failed. Register manually: agy mcp add ue-codegraph node "!MCP_PATH!"
+        )
+        echo.
+    )
+)
+
 :done
 echo.
 echo ============================================
@@ -159,5 +175,9 @@ echo   Claude Code:
 echo     cd G:\YourProject
 echo     claude
 echo     /mcp to check server connection
+echo.
+echo   Antigravity:
+echo     agy mcp add ue-codegraph node "!MCP_PATH!"
+echo     agy mcp list
 echo.
 pause
