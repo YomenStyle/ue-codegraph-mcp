@@ -146,14 +146,12 @@ if /i "!DO_INDEX!"=="Y" (
 :agy_setup
 where agy >nul 2>&1
 if %errorlevel% equ 0 (
-    set /p DO_AGY="Register with Antigravity (agy mcp add)? (Y/N) [Y]: "
+    set /p DO_AGY="Register MCP + skill with Antigravity (tools\install-agent.ps1)? (Y/N) [Y]: "
     if /i "!DO_AGY!"=="" set DO_AGY=Y
     if /i "!DO_AGY!"=="Y" (
-        call agy mcp add ue-codegraph node "!MCP_PATH!"
-        if !errorlevel! equ 0 (
-            echo [OK] Registered ue-codegraph in Antigravity.
-        ) else (
-            echo [WARN] agy mcp add failed. Register manually: agy mcp add ue-codegraph node "!MCP_PATH!"
+        powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\install-agent.ps1" -Client Antigravity
+        if !errorlevel! neq 0 (
+            echo [WARN] install-agent.ps1 reported warnings/errors. Fallback: agy mcp add ue-codegraph node "!MCP_PATH!"
         )
         echo.
     )
@@ -171,6 +169,10 @@ echo     ue-graph status
 echo     ue-graph callers SetHP
 echo     ue-graph analyze MyClass
 echo.
+echo   Agent setup / verify:
+echo     powershell -ExecutionPolicy Bypass -File tools\install-agent.ps1
+echo     powershell -ExecutionPolicy Bypass -File tools\verify.ps1
+echo.
 echo   Claude Code:
 echo     cd G:\YourProject
 echo     claude
@@ -179,5 +181,6 @@ echo.
 echo   Antigravity:
 echo     agy mcp add ue-codegraph node "!MCP_PATH!"
 echo     agy mcp list
+echo     agy plugin install "%~dp0."   ^(requires npm link / ue-graph on PATH^)
 echo.
 pause

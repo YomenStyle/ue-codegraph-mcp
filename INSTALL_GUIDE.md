@@ -144,19 +144,40 @@ claude
 
 ## Antigravity에서 사용하기
 
-### MCP 서버 등록
+### 권장: 설치·검증 스크립트 (MCP 등록 + 스킬 설치)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\install-agent.ps1 -Client Antigravity
+powershell -ExecutionPolicy Bypass -File tools\verify.ps1
+```
+
+`~/.gemini/config/mcp_config.json`에 `ue-codegraph` 서버를 등록하고 `~/.gemini/config/skills/ue-codegraph/SKILL.md` 스킬을 함께 설치합니다.
+
+### 플러그인으로 설치 (`agy plugin install`)
+
+`setup.bat`(또는 `npm link`)으로 `ue-graph` 전역 명령이 `PATH`에 등록된 상태라면 Antigravity 네이티브 플러그인으로도 바로 설치할 수 있습니다:
+
+```powershell
+agy plugin install C:\Tools\ue-codegraph-mcp
+```
+
+또는 `antigravity` 브랜치를 받아 설치할 수도 있습니다:
+
+```powershell
+git clone -b antigravity https://github.com/YomenStyle/ue-codegraph-mcp.git
+cd ue-codegraph-mcp
+.\setup.bat
+agy plugin install .
+```
+
+### 수동 등록
 
 ```powershell
 agy mcp add ue-codegraph node "C:\Tools\ue-codegraph-mcp\build\index.js"
-```
-
-> **경로는 본인의 설치 경로에 맞게 수정하세요.** `setup.bat` 실행 시 `agy`가 감지되면 자동 등록 여부를 묻습니다.
-
-등록 확인:
-
-```powershell
 agy mcp list
 ```
+
+> **경로는 본인의 설치 경로에 맞게 수정하세요.** `setup.bat` 실행 시 `agy`가 감지되면 `tools\install-agent.ps1 -Client Antigravity` 실행 여부를 묻습니다.
 
 수동으로 `~/.gemini/config/mcp_config.json`에 추가할 수도 있습니다:
 
@@ -171,7 +192,7 @@ agy mcp list
 }
 ```
 
-새 Antigravity 세션을 시작하면 `ue-codegraph` 도구(`init_codebase`, `find_callers`, `analyze_class` 등)를 바로 사용할 수 있습니다.
+새 Antigravity 세션을 시작하면 `ue-codegraph` 도구(`init_codebase`, `find_callers`, `analyze_class` 등)와 `ue-codegraph` 스킬을 바로 사용할 수 있습니다.
 
 ---
 
@@ -260,6 +281,7 @@ ue-graph deps "G:\YourProject\Source\MyGame\Public\MyActor.h"
 ue-graph <command> [arguments]
 
 인덱스:
+  serve                      MCP 서버를 stdio로 실행
   index <path> [name]        코드베이스 인덱싱
   status                     인덱싱 상태 조회
   reindex <file_path>        단일 파일 재인덱싱

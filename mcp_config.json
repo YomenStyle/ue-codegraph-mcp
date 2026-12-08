@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ue-codegraph": {
+      "command": "ue-graph",
+      "args": ["serve"]
+    }
+  }
+}

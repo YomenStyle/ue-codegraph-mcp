@@ -75,23 +75,44 @@ Done!
   Time: 32.5s
 ```
 
-### 4. Register with Claude Code / Antigravity
+### 4. Register MCP Server & Skill (Claude Code / Codex / Antigravity)
 
-#### Claude Code
+The recommended way is `tools/install-agent.ps1`, which registers the `ue-codegraph` MCP server and installs the `ue-codegraph` skill (`skills/ue-codegraph/SKILL.md`), followed by `tools/verify.ps1`:
 
 ```powershell
-claude mcp add -s user ue-codegraph node "C:\path\to\ue-codegraph-mcp\build\index.js"
+powershell -ExecutionPolicy Bypass -File tools\install-agent.ps1
+powershell -ExecutionPolicy Bypass -File tools\verify.ps1
+```
+
+- Target one client with `-Client Claude` / `-Client Codex` / `-Client Antigravity` / `-Client All`.
+- Pass `-SkillScope Project -ProjectDir "C:\path\to\YourUEProject"` to install the skill into `<Project>\.claude\skills\` or `<Project>\.agents\skills\`.
+
+#### Manual registration
+
+##### Claude Code
+
+```powershell
+claude mcp add -s user ue-codegraph -- node "C:\path\to\ue-codegraph-mcp\build\index.js"
 ```
 
 Verify with `claude mcp list`. Then start Claude Code in your project directory and run `/mcp` to confirm the server is connected.
 
-#### Antigravity (`agy`)
+##### Antigravity (`agy`)
+
+Option A — Register MCP server + copy skill via CLI / `install-agent.ps1`:
 
 ```powershell
 agy mcp add ue-codegraph node "C:\path\to\ue-codegraph-mcp\build\index.js"
+agy mcp list
 ```
 
-Verify with `agy mcp list`. Or add it manually to `~/.gemini/config/mcp_config.json`:
+Option B — Install as a native Antigravity plugin (bundles the `ue-codegraph` skill and `mcp_config.json`; requires `npm link` from `setup.bat` so `ue-graph` is on `PATH`):
+
+```powershell
+agy plugin install C:\path\to\ue-codegraph-mcp
+```
+
+Or add the server manually to `~/.gemini/config/mcp_config.json`:
 
 ```json
 {
@@ -127,6 +148,7 @@ Use `ue-graph` directly from the terminal without Claude Code.
 ### Index management
 
 ```powershell
+ue-graph serve                   # Start the MCP server over stdio
 ue-graph index <path> [name]     # Index a codebase
 ue-graph status                  # Show indexed codebases and stats
 ue-graph reindex <file...>       # Re-index specific files (deleted files are removed)

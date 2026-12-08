@@ -23,6 +23,7 @@ Usage:
   ue-graph <command> [arguments]
 
 Commands:
+  serve                         MCP 서버를 stdio로 실행 (Antigravity 플러그인/MCP 클라이언트용)
   index <path> [name] [--headers-only] [--include=A,B] [--exclude=P1,P2]
                                 코드베이스 인덱싱 (--include: path 아래 일부 폴더만, --exclude: 추가 제외 패턴)
   status                        인덱싱 상태 조회
@@ -68,6 +69,12 @@ async function main() {
 
   try {
     switch (command) {
+      case 'serve': {
+        keepAlive = true;
+        await import('./build/index.js');
+        break;
+      }
+
       case 'index': {
         const path = args[1];
         if (!path) { console.error('Error: path required\nUsage: ue-graph index <path> [name] [--headers-only]'); process.exit(1); }
