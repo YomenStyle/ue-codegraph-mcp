@@ -1,6 +1,12 @@
 # Patch Notes
 
 ## Unreleased
+- Fix: 32KB(32,768 UTF-16 단위) 초과 파일에서 `tree-sitter@0.21.1`이 `Error: Invalid argument`를 던지며 심볼이 전부 비던 문제 수정 (`parser.parse`에 `bufferSize` 전달)
+- Fix: UE 5.x 매크로(`UE_DEPRECATED*`, `UE_EXPERIMENTAL`, `UE_INTERNAL`, `GENERATED_USTRUCT_BODY`, `GENERATED_IINTERFACE_BODY`, `GENERATED_UINTERFACE_BODY`, `PURE_VIRTUAL`, `PRAGMA_DISABLE/ENABLE_*`)가 클래스 본문을 `ERROR` 노드로 깨뜨리던 문제 수정
+- Fix: 매크로 인자 문자열 리터럴 안의 짝 없는 괄호(예: UE 5.9 `World.h`의 `UE_DEPRECATED`)가 이후 줄을 통째로 지우던 전처리 버그 수정
+- Fix: 본문 없는 전방 선언(`class`/`struct`/`enum`)이 심볼 테이블에 등록되던 문제 수정 (`symbol-extractor.ts`)
+- Feature: `files.parse_error` 컬럼(스키마 v4)을 추가해 파싱 실패 사유를 기록하고 `status`/`get_index_status`에 실패 건수 표시
+- Test: `test/parser.test.mjs` 추가
 - Feature: 코드베이스 범위 지정 (`include_dirs` / `exclude`) - 한 코드베이스로 여러 폴더(예: `Source` + `Plugins`)를 묶어서 인덱싱
   - 경로는 항상 루트 기준 상대경로라서 Source <-> Plugins 사이의 include / 호출 / 상속 링크가 한 그래프에서 연결됨
   - CLI: `ue-graph index <root> <name> --include=Source,Plugins --exclude=**/Tests/**`

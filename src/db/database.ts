@@ -46,6 +46,7 @@ function hasColumn(db: Database.Database, table: string, column: string): boolea
 /**
  * Upgrade databases created by older versions. Every step is idempotent so a fresh
  * database (already in the latest shape) passes through untouched.
+ *  v4: files.parse_error (records parse failures instead of failing silently)
  *  v3: codebases.include_dirs / exclude_patterns (JSON arrays: sub-folder scope + extra excludes)
  *  v2: codebases.headers_only, references_table.symbol_id ON DELETE SET NULL
  *      (CASCADE used to wipe references held by *other* files when a symbol's file was re-indexed)
@@ -64,6 +65,10 @@ function migrate(db: Database.Database): void {
     }
     if (!hasColumn(db, 'codebases', 'exclude_patterns')) {
       db.exec(`ALTER TABLE codebases ADD COLUMN exclude_patterns TEXT`);
+    }
+
+    if (!hasColumn(db, 'files', 'parse_error')) {
+      db.exec(`ALTER TABLE files ADD COLUMN parse_error TEXT`);
     }
 
     const fks = db.pragma('foreign_key_list(references_table)') as Array<{ from: string; on_delete: string }>;

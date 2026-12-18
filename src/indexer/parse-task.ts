@@ -14,6 +14,7 @@ export interface ParsedFile {
   contentHash: string;
   /** false when tree-sitter / IO failed: the file record is still stored so it is not retried every run */
   parsed: boolean;
+  parseError: string | null;
   symbols: ExtractedSymbol[];
   macros: UEMacro[];
   calls: ExtractedCall[];
@@ -24,17 +25,18 @@ export interface ParsedFile {
 /** CPU-heavy, DB-free part of indexing a file. Runs on the main thread or inside a worker. */
 export function parseTask(absolutePath: string): ParsedFile {
   const empty: ParsedFile = {
-    absolutePath, contentHash: '', parsed: false,
+    absolutePath, contentHash: '', parsed: false, parseError: null,
     symbols: [], macros: [], calls: [], includes: [], references: [],
   };
 
   try {
     empty.contentHash = computeFileHash(absolutePath);
-  } catch {
+  } catch (err) {
+    empty.parseError = err instanceof Error ? err.message : String(err);
     return empty; // vanished between discovery and parsing
   }
 
-  const parseResult = parseFile(absolutePath);
+  const parseResult = parseFile(absolutePath, msg => { empty.parseError = msg; });
   if (!parseResult) return empty;
 
   const { tree, source, originalSource } = parseResult;
@@ -46,6 +48,7 @@ export function parseTask(absolutePath: string): ParsedFile {
       absolutePath,
       contentHash: empty.contentHash,
       parsed: true,
+      parseError: null,
       symbols,
       macros: extractMacros(originalSource),
       calls: extractCalls(tree, source, symbols),

@@ -94,19 +94,19 @@ function extractClassOrStruct(
   const name = nameNode.text;
   const kind = node.type === 'class_specifier' ? 'class' : 'struct';
 
+  const body = node.childForFieldName('body');
+  if (!body) return; // forward declaration (e.g. `class AActor;`)
+
   const baseClasses = extractBaseClasses(node);
   const children: ExtractedSymbol[] = [];
 
   // Extract members from body
-  const body = node.childForFieldName('body');
-  if (body) {
-    let access = kind === 'class' ? 'private' : 'public';
-    for (const member of body.children) {
-      if (member.type === 'access_specifier') {
-        access = member.text.replace(':', '').trim();
-      } else {
-        extractFromNode(member, source, children, name, access);
-      }
+  let access = kind === 'class' ? 'private' : 'public';
+  for (const member of body.children) {
+    if (member.type === 'access_specifier') {
+      access = member.text.replace(':', '').trim();
+    } else {
+      extractFromNode(member, source, children, name, access);
     }
   }
 
@@ -401,32 +401,32 @@ function extractEnum(
   const children: ExtractedSymbol[] = [];
 
   const body = node.childForFieldName('body');
-  if (body) {
-    for (const enumerator of body.children) {
-      if (enumerator.type === 'enumerator') {
-        const enumName = enumerator.childForFieldName('name');
-        if (enumName) {
-          children.push({
-            name: enumName.text,
-            qualifiedName: `${qualifiedName}::${enumName.text}`,
-            kind: 'enum_value',
-            access: null,
-            isStatic: false,
-            isVirtual: false,
-            isConst: true,
-            isInline: false,
-            returnType: null,
-            lineStart: enumerator.startPosition.row + 1,
-            lineEnd: enumerator.endPosition.row + 1,
-            columnStart: enumerator.startPosition.column,
-            signature: null,
-            rawText: enumerator.text,
-            parentName: name,
-            parameters: [],
-            baseClasses: [],
-            children: [],
-          });
-        }
+  if (!body) return; // forward enum declaration (e.g. `enum class EFoo : uint8;`)
+
+  for (const enumerator of body.children) {
+    if (enumerator.type === 'enumerator') {
+      const enumName = enumerator.childForFieldName('name');
+      if (enumName) {
+        children.push({
+          name: enumName.text,
+          qualifiedName: `${qualifiedName}::${enumName.text}`,
+          kind: 'enum_value',
+          access: null,
+          isStatic: false,
+          isVirtual: false,
+          isConst: true,
+          isInline: false,
+          returnType: null,
+          lineStart: enumerator.startPosition.row + 1,
+          lineEnd: enumerator.endPosition.row + 1,
+          columnStart: enumerator.startPosition.column,
+          signature: null,
+          rawText: enumerator.text,
+          parentName: name,
+          parameters: [],
+          baseClasses: [],
+          children: [],
+        });
       }
     }
   }

@@ -117,11 +117,11 @@ class ParsePool {
 
 function emptyResult(absolutePath: string, error: string): ParsedFile {
   logger.warn(`Failed to parse ${absolutePath}: ${error}`);
-  return parseTaskFallback(absolutePath);
+  return parseTaskFallback(absolutePath, error);
 }
 
-function parseTaskFallback(absolutePath: string): ParsedFile {
-  return { absolutePath, contentHash: '', parsed: false, symbols: [], macros: [], calls: [], includes: [], references: [] };
+function parseTaskFallback(absolutePath: string, parseError: string): ParsedFile {
+  return { absolutePath, contentHash: '', parsed: false, parseError, symbols: [], macros: [], calls: [], includes: [], references: [] };
 }
 
 let pool: ParsePool | null = null;

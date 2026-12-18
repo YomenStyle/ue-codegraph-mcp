@@ -19,6 +19,7 @@ export interface IndexResult {
   changedFiles: number;
   unchangedFiles: number;
   deletedFiles: number;
+  failedFiles: number;
   totalSymbols: number;
   totalMacros: number;
   totalCalls: number;
@@ -117,6 +118,7 @@ async function runIndexCodebase(
     changedFiles: changes.changedFiles.length,
     unchangedFiles: changes.unchangedFiles.length,
     deletedFiles: changes.deletedFileIds.length,
+    failedFiles: applied.failed,
     totalSymbols: applied.symbols,
     totalMacros: applied.macros,
     totalCalls: applied.calls,
@@ -132,6 +134,7 @@ interface ApplyResult {
   macros: number;
   calls: number;
   includes: number;
+  failed: number;
   mode: 'full' | 'incremental';
   relinkedFiles: number | 'all';
 }
@@ -149,7 +152,7 @@ async function applyChanges(
   const db = getDb();
   const queries = getQueries();
   const config = getConfig();
-  const out: ApplyResult = { symbols: 0, macros: 0, calls: 0, includes: 0, mode: 'incremental', relinkedFiles: 0 };
+  const out: ApplyResult = { symbols: 0, macros: 0, calls: 0, includes: 0, failed: 0, mode: 'incremental', relinkedFiles: 0 };
 
   if (toIndex.length === 0 && deletedIds.length === 0) return out;
 
@@ -204,6 +207,7 @@ async function applyChanges(
         out.macros += r.macros;
         out.calls += r.calls;
         out.includes += r.includes;
+        if (!parsed[k].parsed) out.failed++;
         progress.increment();
       });
     })();
@@ -252,12 +256,13 @@ function storeParsed(
     try { contentHash = computeFileHash(file.absolutePath); } catch { contentHash = ''; }
   }
 
+  const parseError = parsed.parsed ? null : (parsed.parseError ?? 'Unknown parse error');
   const existing = queries.getFileByPath.get({ codebaseId, absolutePath: file.absolutePath }) as { id: number } | undefined;
   let fileId: number;
   if (existing) {
     fileId = existing.id;
     clearFileData(db, fileId);
-    queries.updateFileHash.run({ id: fileId, contentHash, mtime: file.mtime, fileSize: file.size });
+    queries.updateFileHash.run({ id: fileId, contentHash, mtime: file.mtime, fileSize: file.size, parseError });
   } else {
     const info = queries.insertFile.run({
       codebaseId,
@@ -266,6 +271,7 @@ function storeParsed(
       contentHash,
       mtime: file.mtime,
       fileSize: file.size,
+      parseError,
     });
     fileId = Number(info.lastInsertRowid);
     scope.basenames.add(path.basename(file.relativePath)); // others may have been waiting for this header
