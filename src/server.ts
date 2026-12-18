@@ -10,7 +10,7 @@ import { logger } from './utils/logger.js';
 export function createServer(): McpServer {
   const server = new McpServer({
     name: 'ue-codegraph',
-    version: '1.1.0',
+    version: '1.2.0',
   });
 
   // Register all tool groups
