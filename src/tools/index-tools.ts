@@ -99,6 +99,7 @@ export function registerIndexTools(server: McpServer): void {
           const fileCount = (queries.countFilesByCodebase.get({ codebaseId: codebase_id }) as { count: number }).count;
           const symbolCount = (queries.countSymbolsByCodebase.get({ codebaseId: codebase_id }) as { count: number }).count;
           const macroCount = (queries.countMacrosByCodebase.get({ codebaseId: codebase_id }) as { count: number }).count;
+          const parseErrorCount = (queries.countParseErrorsByCodebase.get({ codebaseId: codebase_id }) as { count: number }).count;
 
           return {
             content: [{
@@ -109,7 +110,7 @@ export function registerIndexTools(server: McpServer): void {
                 `Path: ${codebase.root_path}`,
                 ...scopeLines(codebase),
                 `Last indexed: ${codebase.last_indexed_at || 'Never'}`,
-                `Files: ${fileCount}`,
+                `Files: ${fileCount}${parseErrorCount > 0 ? ` (${parseErrorCount} parse errors)` : ''}`,
                 `Symbols: ${symbolCount}`,
                 `UE Macros: ${macroCount}`,
                 `Watching: ${listWatched().includes(path.resolve(codebase.root_path as string)) ? 'yes (auto re-index on save)' : 'no'}`,
@@ -133,10 +134,11 @@ export function registerIndexTools(server: McpServer): void {
         for (const cb of codebases) {
           const fileCount = (queries.countFilesByCodebase.get({ codebaseId: cb.id }) as { count: number }).count;
           const symbolCount = (queries.countSymbolsByCodebase.get({ codebaseId: cb.id }) as { count: number }).count;
+          const parseErrorCount = (queries.countParseErrorsByCodebase.get({ codebaseId: cb.id }) as { count: number }).count;
           lines.push(`[${cb.id}] ${cb.name} (${cb.type})`);
           lines.push(`    Path: ${cb.root_path}`);
           for (const l of scopeLines(cb)) lines.push(`    ${l}`);
-          lines.push(`    Files: ${fileCount}, Symbols: ${symbolCount}`);
+          lines.push(`    Files: ${fileCount}${parseErrorCount > 0 ? ` (${parseErrorCount} parse errors)` : ''}, Symbols: ${symbolCount}`);
           lines.push(`    Last indexed: ${cb.last_indexed_at || 'Never'}\n`);
         }
 
@@ -204,6 +206,7 @@ function formatIndexResult(result: IndexResult): string {
     `  Changed: ${result.changedFiles}`,
     `  Unchanged: ${result.unchangedFiles}`,
     `  Deleted: ${result.deletedFiles}`,
+    ...(result.failedFiles > 0 ? [`  Failed: ${result.failedFiles}`] : []),
     `Symbols extracted: ${result.totalSymbols}`,
     `UE macros found: ${result.totalMacros}`,
     `Call relationships: ${result.totalCalls}`,

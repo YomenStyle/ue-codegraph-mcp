@@ -18,6 +18,7 @@ export interface PreparedQueries {
   deleteFileData: Database.Statement;
   getFilesByCodebase: Database.Statement;
   countFilesByCodebase: Database.Statement;
+  countParseErrorsByCodebase: Database.Statement;
 
   // Symbols
   insertSymbol: Database.Statement;
@@ -111,8 +112,8 @@ function prepareAll(db: Database.Database): PreparedQueries {
 
     // Files
     insertFile: db.prepare(
-      `INSERT OR REPLACE INTO files (codebase_id, relative_path, absolute_path, content_hash, mtime, file_size)
-       VALUES (@codebaseId, @relativePath, @absolutePath, @contentHash, @mtime, @fileSize)`
+      `INSERT OR REPLACE INTO files (codebase_id, relative_path, absolute_path, content_hash, mtime, file_size, parse_error)
+       VALUES (@codebaseId, @relativePath, @absolutePath, @contentHash, @mtime, @fileSize, @parseError)`
     ),
     getFileByPath: db.prepare(
       `SELECT * FROM files WHERE codebase_id = @codebaseId AND absolute_path = @absolutePath`
@@ -122,7 +123,7 @@ function prepareAll(db: Database.Database): PreparedQueries {
     ),
     updateFileHash: db.prepare(
       `UPDATE files SET content_hash = @contentHash, mtime = @mtime, file_size = @fileSize,
-       indexed_at = datetime('now') WHERE id = @id`
+       parse_error = @parseError, indexed_at = datetime('now') WHERE id = @id`
     ),
     deleteFileData: db.prepare(
       `DELETE FROM files WHERE id = @id`
@@ -132,6 +133,9 @@ function prepareAll(db: Database.Database): PreparedQueries {
     ),
     countFilesByCodebase: db.prepare(
       `SELECT COUNT(*) as count FROM files WHERE codebase_id = @codebaseId`
+    ),
+    countParseErrorsByCodebase: db.prepare(
+      `SELECT COUNT(*) as count FROM files WHERE codebase_id = @codebaseId AND parse_error IS NOT NULL`
     ),
 
     // Symbols

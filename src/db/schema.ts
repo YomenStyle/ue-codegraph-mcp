@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const SCHEMA_DDL = `
 -- Registered codebases (engine or project)
@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS files (
   content_hash TEXT,
   mtime REAL,
   file_size INTEGER,
+  parse_error TEXT,
   indexed_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE(codebase_id, relative_path)
 );

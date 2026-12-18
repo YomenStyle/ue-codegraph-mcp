@@ -103,7 +103,7 @@ async function main() {
         console.log(`Indexing ${path} as "${name}" (${type})...`);
         const result = await indexCodebase(path, name, type, headersOnly, scope);
         console.log(`\nDone!`);
-        console.log(`  Files: ${result.totalFiles} (new: ${result.newFiles}, changed: ${result.changedFiles})`);
+        console.log(`  Files: ${result.totalFiles} (new: ${result.newFiles}, changed: ${result.changedFiles}${result.failedFiles > 0 ? `, failed: ${result.failedFiles}` : ''})`);
         console.log(`  Symbols: ${result.totalSymbols}`);
         console.log(`  UE Macros: ${result.totalMacros}`);
         console.log(`  Calls: ${result.totalCalls}`);
@@ -124,12 +124,13 @@ async function main() {
           const files = queries.countFilesByCodebase.get({ codebaseId: cb.id });
           const symbols = queries.countSymbolsByCodebase.get({ codebaseId: cb.id });
           const macros = queries.countMacrosByCodebase.get({ codebaseId: cb.id });
+          const parseErrors = queries.countParseErrorsByCodebase.get({ codebaseId: cb.id });
           console.log(`[${cb.id}] ${cb.name} (${cb.type})`);
           console.log(`    Path: ${cb.root_path}`);
           const sc = scopeFromRow(cb);
           if (sc.includeDirs?.length) console.log(`    Only: ${sc.includeDirs.join(', ')}`);
           if (sc.excludePatterns?.length) console.log(`    Extra excludes: ${sc.excludePatterns.join(', ')}`);
-          console.log(`    Files: ${files.count} | Symbols: ${symbols.count} | Macros: ${macros.count}`);
+          console.log(`    Files: ${files.count}${parseErrors.count > 0 ? ` (${parseErrors.count} parse errors)` : ''} | Symbols: ${symbols.count} | Macros: ${macros.count}`);
           console.log(`    Last indexed: ${cb.last_indexed_at || 'Never'}`);
         }
         break;
