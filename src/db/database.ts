@@ -4,6 +4,7 @@ import fs from 'fs';
 import { SCHEMA_DDL, SCHEMA_VERSION } from './schema.js';
 import { getConfig } from '../config.js';
 import { logger } from '../utils/logger.js';
+import { resetQueries } from './queries.js';
 
 let _db: Database.Database | null = null;
 
@@ -14,7 +15,7 @@ export function getDb(): Database.Database {
     if (!fs.existsSync(dbDir)) {
       fs.mkdirSync(dbDir, { recursive: true });
     }
-    _db = new Database(config.dbPath);
+    _db = new Database(config.dbPath, { timeout: 10000 });
     configurePragmas(_db, config);
     initSchema(_db);
     logger.info(`Database opened: ${config.dbPath}`);
@@ -23,11 +24,12 @@ export function getDb(): Database.Database {
 }
 
 function configurePragmas(db: Database.Database, config: { cacheSize: number; mmapSize: number }): void {
+  // Set busy_timeout before journal_mode so WAL mode negotiation waits instead of failing immediately.
+  db.pragma('busy_timeout = 10000'); // CLI / watcher / MCP server may share the DB file
   db.pragma('journal_mode = WAL');
   db.pragma(`cache_size = -${config.cacheSize * 1024}`); // negative = KB
   db.pragma(`mmap_size = ${config.mmapSize * 1024 * 1024}`);
   db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 10000'); // CLI / watcher / MCP server may share the DB file
   db.pragma('synchronous = NORMAL');
   db.pragma('temp_store = MEMORY');
 }
@@ -92,7 +94,7 @@ function migrate(db: Database.Database): void {
         CREATE INDEX IF NOT EXISTS idx_refs_name ON references_table(symbol_name);
       `);
     }
-  })();
+  }).immediate();
 
   db.pragma(`user_version = ${SCHEMA_VERSION}`);
   logger.info(`Database migrated to schema v${SCHEMA_VERSION}`);
@@ -113,6 +115,7 @@ export function prep(sql: string): Database.Statement {
 
 export function closeDb(): void {
   stmtCache.clear();
+  resetQueries();
   if (_db) {
     _db.close();
     _db = null;
@@ -122,5 +125,5 @@ export function closeDb(): void {
 
 export function withTransaction<T>(fn: () => T): T {
   const db = getDb();
-  return db.transaction(fn)();
+  return db.transaction(fn).immediate();
 }

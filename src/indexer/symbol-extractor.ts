@@ -80,7 +80,41 @@ function extractFromNode(
     case 'preproc_function_def':
       extractMacroDefinition(node, source, symbols, parentName);
       break;
+    case 'preproc_if':
+    case 'preproc_ifdef':
+    case 'preproc_else':
+    case 'preproc_elif':
+    case 'linkage_specification':
+      extractContainerChildren(node, source, symbols, parentName, currentAccess);
+      break;
   }
+}
+
+function extractContainerChildren(
+  node: Parser.SyntaxNode,
+  source: string,
+  symbols: ExtractedSymbol[],
+  parentName: string | null,
+  currentAccess: string | null,
+): string | null {
+  let access = currentAccess;
+  for (const child of node.children) {
+    if (child.type === 'access_specifier') {
+      access = child.text.replace(':', '').trim();
+    } else if (child.type === 'declaration_list') {
+      access = extractContainerChildren(child, source, symbols, parentName, access);
+    } else if (
+      child.type === 'preproc_if' ||
+      child.type === 'preproc_ifdef' ||
+      child.type === 'preproc_else' ||
+      child.type === 'preproc_elif'
+    ) {
+      access = extractContainerChildren(child, source, symbols, parentName, access);
+    } else {
+      extractFromNode(child, source, symbols, parentName, access);
+    }
+  }
+  return access;
 }
 
 function extractClassOrStruct(
@@ -100,11 +134,18 @@ function extractClassOrStruct(
   const baseClasses = extractBaseClasses(node);
   const children: ExtractedSymbol[] = [];
 
-  // Extract members from body
-  let access = kind === 'class' ? 'private' : 'public';
+  // Extract members from body (preserving access across #if/#ifdef blocks)
+  let access: string | null = kind === 'class' ? 'private' : 'public';
   for (const member of body.children) {
     if (member.type === 'access_specifier') {
       access = member.text.replace(':', '').trim();
+    } else if (
+      member.type === 'preproc_if' ||
+      member.type === 'preproc_ifdef' ||
+      member.type === 'preproc_else' ||
+      member.type === 'preproc_elif'
+    ) {
+      access = extractContainerChildren(member, source, children, name, access);
     } else {
       extractFromNode(member, source, children, name, access);
     }
@@ -293,9 +334,17 @@ function extractField(
   const isStatic = hasStorageSpecifier(node, 'static');
 
   for (const child of node.children) {
-    if (child.type === 'field_declaration_list_item' || child.type === 'init_declarator') {
+    if (
+      child.type === 'field_declaration_list_item' ||
+      child.type === 'init_declarator' ||
+      child.type === 'pointer_declarator' ||
+      child.type === 'reference_declarator' ||
+      child.type === 'array_declarator'
+    ) {
       const nameNode = findDeepChild(child, 'field_identifier') || findDeepChild(child, 'identifier');
       if (nameNode) {
+        const lineStart = node.startPosition.row + 1;
+        if (symbols.some(s => s.name === nameNode.text && s.lineStart === lineStart)) continue;
         const qualifiedName = `${parentName}::${nameNode.text}`;
         symbols.push({
           name: nameNode.text,
@@ -307,7 +356,7 @@ function extractField(
           isConst: node.text.includes('const'),
           isInline: false,
           returnType: type,
-          lineStart: node.startPosition.row + 1,
+          lineStart,
           lineEnd: node.endPosition.row + 1,
           columnStart: node.startPosition.column,
           signature: `${type} ${nameNode.text}`,
@@ -324,7 +373,13 @@ function extractField(
   // Direct field identifiers
   const directFieldId = findChild(node, 'field_identifier');
   const directId = directFieldId || findChild(node, 'identifier');
-  if (directId && !node.children.some(c => c.type === 'init_declarator' || c.type === 'function_declarator')) {
+  if (directId && !node.children.some(c =>
+    c.type === 'init_declarator' ||
+    c.type === 'function_declarator' ||
+    c.type === 'pointer_declarator' ||
+    c.type === 'reference_declarator' ||
+    c.type === 'array_declarator'
+  )) {
     // Avoid double-extraction if handled above
     const existing = symbols.find(s => s.name === directId.text && s.lineStart === node.startPosition.row + 1);
     if (!existing) {
@@ -361,7 +416,12 @@ function extractGlobalVariable(
   // Only extract if it looks like a meaningful global
   const typeNode = node.childForFieldName('type');
   if (!typeNode) return;
-  const idNode = findChild(node, 'identifier') || findChild(node, 'init_declarator');
+  const idNode =
+    findChild(node, 'identifier') ||
+    findChild(node, 'init_declarator') ||
+    findChild(node, 'pointer_declarator') ||
+    findChild(node, 'reference_declarator') ||
+    findChild(node, 'array_declarator');
   if (!idNode) return;
 
   const name = idNode.type === 'identifier' ? idNode.text : (findDeepChild(idNode, 'identifier')?.text ?? '');
@@ -555,11 +615,11 @@ function extractFunctionName(declarator: Parser.SyntaxNode): { name: string; qua
   let nameNode = declarator.childForFieldName('declarator');
   if (!nameNode) nameNode = declarator;
 
-  // Drill through pointer/reference declarators
+  // Drill through pointer/reference declarators (guarded against malformed self-loops)
   while (nameNode && (nameNode.type === 'pointer_declarator' || nameNode.type === 'reference_declarator')) {
-    nameNode = nameNode.childForFieldName('declarator') || nameNode.children[1] || nameNode;
-    if (nameNode.type === 'pointer_declarator' || nameNode.type === 'reference_declarator') continue;
-    break;
+    const next: Parser.SyntaxNode | null = nameNode.childForFieldName('declarator') || nameNode.children[1] || null;
+    if (!next || next === nameNode) break;
+    nameNode = next;
   }
 
   if (nameNode?.type === 'qualified_identifier') {
@@ -575,9 +635,9 @@ function extractFunctionName(declarator: Parser.SyntaxNode): { name: string; qua
     return { name: nameNode.text, qualifiedParent: null };
   }
 
-  // Check for function_declarator within
-  const funcDecl = nameNode?.type === 'function_declarator' ? nameNode : findChild(nameNode!, 'function_declarator');
-  if (funcDecl) {
+  // Check for nested function_declarator (guarded against self-recursion)
+  const funcDecl = nameNode?.type === 'function_declarator' ? nameNode : (nameNode ? findChild(nameNode, 'function_declarator') : null);
+  if (funcDecl && funcDecl !== declarator) {
     return extractFunctionName(funcDecl);
   }
 

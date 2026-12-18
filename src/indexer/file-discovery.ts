@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { getConfig } from '../config.js';
 import { logger } from '../utils/logger.js';
+import { IS_WIN } from '../utils/path.js';
 
 export interface DiscoveredFile {
   absolutePath: string;
@@ -49,20 +50,24 @@ export function scopeToColumns(scope?: CodebaseScope): { includeDirs: string | n
 function isInIncludeDirs(rootPath: string, filePath: string, scope?: CodebaseScope): boolean {
   const dirs = scope?.includeDirs;
   if (!dirs || dirs.length === 0) return true;
-  const rel = path.relative(rootPath, filePath).split(path.sep).join('/');
+  const rawRel = path.relative(rootPath, filePath).split(path.sep).join('/');
+  const rel = IS_WIN ? rawRel.toLowerCase() : rawRel;
   return dirs.some(d => {
-    const n = normDir(d);
+    const n = IS_WIN ? normDir(d).toLowerCase() : normDir(d);
     return n === '' || rel === n || rel.startsWith(n + '/');
   });
 }
 
 function isExcluded(rootPath: string, filePath: string, scope?: CodebaseScope): boolean {
-  const rel = path.relative(rootPath, filePath);
+  const rawRel = path.relative(rootPath, filePath).split(path.sep).join('/');
+  const rel = IS_WIN ? rawRel.toLowerCase() : rawRel;
+  const wrapped = `/${rel}/`;
   for (const pattern of [...getConfig().excludePatterns, ...(scope?.excludePatterns ?? [])]) {
-    const cleaned = pattern.replace(/\*\*\//g, '');
-    const needle = cleaned.replace(/\*\*/g, '');
-    // patterns are written with '/', relative paths use the OS separator
-    if (rel.includes(needle) || rel.includes(needle.replace(/\//g, path.sep))) {
+    const cleaned = pattern.replace(/\\/g, '/').replace(/\*\*\//g, '').replace(/\*\*/g, '');
+    const needle = cleaned.replace(/^\/+|\/+$/g, '');
+    if (!needle) continue;
+    const target = IS_WIN ? needle.toLowerCase() : needle;
+    if (wrapped.includes(`/${target}/`)) {
       return true;
     }
   }

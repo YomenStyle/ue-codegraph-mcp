@@ -11,7 +11,7 @@ export function registerMacroTools(server: McpServer): void {
         'UCLASS', 'USTRUCT', 'UENUM', 'UPROPERTY', 'UFUNCTION', 'UINTERFACE',
       ]).optional().describe('Filter by macro type'),
       specifier: z.string().optional().describe('Filter by specifier (e.g., BlueprintCallable, EditAnywhere)'),
-      codebase_id: z.number().optional().default(1).describe('Codebase ID'),
+      codebase_id: z.number().optional().describe('Codebase ID (searches all codebases if omitted, project first)'),
       max_results: z.number().optional().default(50).describe('Maximum results'),
     },
     async ({ macro_type, specifier, codebase_id, max_results }) => {
@@ -29,12 +29,13 @@ export function registerMacroTools(server: McpServer): void {
             GROUP_CONCAT(ms.key || COALESCE('=' || ms.value, ''), ', ') as specifiers
           FROM ue_macros m
           JOIN files f ON m.file_id = f.id
+          JOIN codebases c ON c.id = f.codebase_id
           LEFT JOIN symbols s ON m.symbol_id = s.id
           LEFT JOIN ue_macro_specifiers ms ON ms.macro_id = m.id
-          WHERE f.codebase_id = @codebaseId
+          WHERE (@codebaseId IS NULL OR f.codebase_id = @codebaseId)
         `;
 
-        const params: Record<string, unknown> = { codebaseId: codebase_id, limit: max_results };
+        const params: Record<string, unknown> = { codebaseId: codebase_id ?? null, limit: max_results };
 
         if (macro_type) {
           query += ` AND m.macro_type = @macroType`;
@@ -46,7 +47,7 @@ export function registerMacroTools(server: McpServer): void {
           params.specifier = specifier;
         }
 
-        query += ` GROUP BY m.id ORDER BY f.absolute_path, m.line_number LIMIT @limit`;
+        query += ` GROUP BY m.id ORDER BY CASE WHEN c.type = 'project' THEN 0 ELSE 1 END, f.absolute_path, m.line_number LIMIT @limit`;
 
         const results = db.prepare(query).all(params) as Array<{
           macro_type: string;

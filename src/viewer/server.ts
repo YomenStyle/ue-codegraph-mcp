@@ -23,10 +23,23 @@ const num = (v: string | null, d: number, min: number, max: number) => {
 const oneOf = <T extends string>(v: string | null, allowed: readonly T[], d: T): T =>
   (allowed as readonly string[]).includes(v ?? '') ? (v as T) : d;
 
+const parsePosInt = (v: string | null, name: string): number | null => {
+  if (v === null || v === '') return null;
+  if (!/^\d+$/.test(v)) throw new HttpError(400, `invalid ${name}`);
+  const n = Number(v);
+  if (!Number.isSafeInteger(n) || n <= 0) throw new HttpError(400, `invalid ${name}`);
+  return n;
+};
+
+const requirePosInt = (v: string | null, name: string): number => {
+  const n = parsePosInt(v, name);
+  if (n === null) throw new HttpError(400, `${name} required`);
+  return n;
+};
+
 function route(url: URL): unknown {
   const q = url.searchParams;
-  const cbRaw = q.get('cb');
-  const cb = cbRaw ? Number(cbRaw) : null;
+  const cb = parsePosInt(q.get('cb'), 'cb');
 
   switch (url.pathname) {
     case '/api/codebases':
@@ -43,23 +56,23 @@ function route(url: URL): unknown {
     case '/api/search-files':
       return data.searchFiles(q.get('q') ?? '', cb);
     case '/api/symbol': {
-      const d = data.symbolDetail(Number(q.get('id')));
+      const d = data.symbolDetail(requirePosInt(q.get('id'), 'id'));
       if (!d) throw new HttpError(404, 'symbol not found');
       return d;
     }
     case '/api/file': {
-      const d = data.fileDetail(Number(q.get('id')));
+      const d = data.fileDetail(requirePosInt(q.get('id'), 'id'));
       if (!d) throw new HttpError(404, 'file not found');
       return d;
     }
     case '/api/graph/inheritance':
       return data.inheritanceGraph(q.get('root') ?? '', num(q.get('depth'), 2, 1, 5), oneOf(q.get('dir'), ['up', 'down', 'both'], 'both'), cb);
     case '/api/graph/calls': {
-      const id = q.get('id');
-      return data.callGraph(q.get('root') ?? '', id ? Number(id) : null, num(q.get('depth'), 2, 1, 4), oneOf(q.get('dir'), ['up', 'down', 'both'], 'both'), cb);
+      const id = parsePosInt(q.get('id'), 'id');
+      return data.callGraph(q.get('root') ?? '', id, num(q.get('depth'), 2, 1, 4), oneOf(q.get('dir'), ['up', 'down', 'both'], 'both'), cb);
     }
     case '/api/graph/includes':
-      return data.includeGraph(Number(q.get('id')), num(q.get('depth'), 2, 1, 4), oneOf(q.get('dir'), ['up', 'down', 'both'], 'both'));
+      return data.includeGraph(requirePosInt(q.get('id'), 'id'), num(q.get('depth'), 2, 1, 4), oneOf(q.get('dir'), ['up', 'down', 'both'], 'both'));
     case '/api/graph/modules':
       if (cb === null) throw new HttpError(400, 'cb required');
       return data.moduleGraph(cb, num(q.get('depth'), 0, 0, 5), num(q.get('min'), 1, 1, 10000));
@@ -83,8 +96,13 @@ function handler(req: http.IncomingMessage, res: http.ServerResponse): void {
   if (!hostAllowed(req.headers.host)) { res.writeHead(403).end('forbidden'); return; }
   if (req.method !== 'GET') { res.writeHead(405).end('method not allowed'); return; }
 
-  const url = new URL(req.url ?? '/', 'http://localhost');
+  let url: URL | null = null;
   try {
+    try {
+      url = new URL(req.url ?? '/', 'http://localhost');
+    } catch {
+      throw new HttpError(400, 'invalid url');
+    }
     if (url.pathname === '/' || url.pathname === '/index.html') {
       const html = fs.readFileSync(PAGE);
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(html);
@@ -98,7 +116,7 @@ function handler(req: http.IncomingMessage, res: http.ServerResponse): void {
     res.writeHead(404).end('not found');
   } catch (err) {
     const status = err instanceof HttpError ? err.status : 500;
-    if (status === 500) logger.warn(`Viewer error on ${url.pathname}: ${err}`);
+    if (status === 500) logger.warn(`Viewer error on ${url?.pathname ?? req.url}: ${err}`);
     res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: String((err as Error).message ?? err) }));
   }
 }

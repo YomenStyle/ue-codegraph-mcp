@@ -50,6 +50,7 @@ export function listCodebases() {
   return getDb().prepare(
     `SELECT c.id, c.name, c.root_path AS root, c.type, c.last_indexed_at AS lastIndexed,
             (SELECT COUNT(*) FROM files f WHERE f.codebase_id = c.id) AS files,
+            (SELECT COUNT(*) FROM files f WHERE f.codebase_id = c.id AND f.parse_error IS NOT NULL) AS parseErrors,
             (SELECT COUNT(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.codebase_id = c.id) AS symbols
      FROM codebases c ORDER BY c.id`
   ).all();
@@ -109,6 +110,9 @@ export function overview(cb: number) {
     dirs.set(d, e);
   }
 
+  const parseErrors = one(
+    `SELECT COUNT(*) AS n FROM files WHERE codebase_id = @cb AND parse_error IS NOT NULL`);
+
   return {
     kinds,
     macros,
@@ -116,6 +120,7 @@ export function overview(cb: number) {
     includes: { total: includes.total, resolved: includes.resolved ?? 0, system: includes.system ?? 0 },
     inheritance: { total: inheritance.total, resolved: inheritance.resolved ?? 0 },
     blueprintExposed: blueprint.n,
+    parseErrors: parseErrors.n,
     directories: [...dirs.entries()].map(([name, v]) => ({ name, ...v })).sort((a, b) => b.symbols - a.symbols).slice(0, 40),
     biggestClasses: all(
       `SELECT c.id, c.name, c.kind, f.relative_path AS file,
@@ -196,8 +201,13 @@ export function symbolDetail(id: number) {
     detail.parents = db.prepare(
       `SELECT parent_name AS name, parent_symbol_id AS id, access FROM inheritance WHERE child_symbol_id = ?`).all(id);
     detail.children = db.prepare(
-      `SELECT DISTINCT i.child_name AS name, i.child_symbol_id AS id FROM inheritance i
-       WHERE i.parent_symbol_id = ? OR (i.parent_symbol_id IS NULL AND i.parent_name = ?) LIMIT 60`).all(id, s.name);
+      `SELECT DISTINCT i.child_name AS name, i.child_symbol_id AS id
+       FROM inheritance i
+       JOIN symbols cs ON cs.id = i.child_symbol_id
+       JOIN files cf ON cf.id = cs.file_id
+       WHERE cf.codebase_id = (SELECT codebase_id FROM files WHERE id = ?)
+         AND (i.parent_symbol_id = ? OR (i.parent_symbol_id IS NULL AND i.parent_name = ?))
+       LIMIT 60`).all(s.file_id, id, s.name);
     detail.members = db.prepare(
       `SELECT m.id, m.name, m.kind, m.access, m.signature, m.return_type AS returnType, m.line_start AS line
        FROM symbols m WHERE m.parent_symbol_id = ? ORDER BY m.line_start LIMIT 200`).all(id)
@@ -216,7 +226,7 @@ export function symbolDetail(id: number) {
 
 export function fileDetail(id: number) {
   const db = getDb();
-  const f = db.prepare('SELECT id, relative_path AS file, absolute_path AS abs, file_size AS size, indexed_at AS indexedAt FROM files WHERE id = ?').get(id) as any;
+  const f = db.prepare('SELECT id, relative_path AS file, absolute_path AS abs, file_size AS size, parse_error AS parseError, indexed_at AS indexedAt FROM files WHERE id = ?').get(id) as any;
   if (!f) return null;
   f.symbols = db.prepare(
     `SELECT id, name, kind, line_start AS line FROM symbols WHERE file_id = ? AND parent_symbol_id IS NULL ORDER BY line_start LIMIT 100`).all(id);
@@ -273,15 +283,30 @@ export function inheritanceGraph(root: string, depth: number, dir: Dir, cb: numb
   if (!rootNode) return { nodes: [], edges: [], note: `Class '${root}' not found` };
   rootNode.root = true;
 
-  const parentsStmt = prep('SELECT DISTINCT parent_name AS n FROM inheritance WHERE child_name = ?');
-  const childrenStmt = prep('SELECT DISTINCT child_name AS n FROM inheritance WHERE parent_name = ? LIMIT ?');
+  const parentsStmt = prep(
+    `SELECT DISTINCT i.parent_name AS n
+     FROM inheritance i
+     JOIN symbols cs ON cs.id = i.child_symbol_id
+     JOIN files cf ON cf.id = cs.file_id
+     WHERE i.child_name = ? AND (? IS NULL OR cf.codebase_id = ?)`
+  );
+  const childrenStmt = prep(
+    `SELECT DISTINCT i.child_name AS n
+     FROM inheritance i
+     JOIN symbols cs ON cs.id = i.child_symbol_id
+     JOIN files cf ON cf.id = cs.file_id
+     WHERE i.parent_name = ? AND (? IS NULL OR cf.codebase_id = ?)
+     LIMIT ?`
+  );
 
   const walk = (direction: 'up' | 'down') => {
     let frontier = [root];
     for (let d = 1; d <= depth && frontier.length; d++) {
       const next: string[] = [];
       for (const cur of frontier) {
-        const rows = (direction === 'up' ? parentsStmt.all(cur) : childrenStmt.all(cur, FANOUT * 2)) as Array<{ n: string }>;
+        const rows = (direction === 'up'
+          ? parentsStmt.all(cur, cb, cb)
+          : childrenStmt.all(cur, cb, cb, FANOUT * 2)) as Array<{ n: string }>;
         for (const { n } of rows) {
           const isNew = !nodes.has(n);
           const node = ensure(n, direction === 'up' ? -d : d);
@@ -361,8 +386,12 @@ export function callGraph(root: string, rootId: number | null, depth: number, di
      WHERE callee_symbol_id = ? AND caller_symbol_id IS NOT NULL GROUP BY caller_symbol_id ORDER BY n DESC LIMIT ?`);
   // calls to a root name that never resolved still matter when the root itself is a ghost-ish name
   const unresolvedCallersStmt = prep(
-    `SELECT caller_symbol_id AS id, COUNT(*) AS n FROM calls
-     WHERE callee_symbol_id IS NULL AND callee_name = ? AND caller_symbol_id IS NOT NULL GROUP BY caller_symbol_id LIMIT ?`);
+    `SELECT c.caller_symbol_id AS id, COUNT(*) AS n
+     FROM calls c
+     JOIN files f ON f.id = c.file_id
+     WHERE c.callee_symbol_id IS NULL AND c.callee_name = ? AND c.caller_symbol_id IS NOT NULL
+       AND (? IS NULL OR f.codebase_id = ?)
+     GROUP BY c.caller_symbol_id LIMIT ?`);
 
   const walk = (direction: 'up' | 'down') => {
     let frontier = rootIds.map(id => `s${id}`);
@@ -389,7 +418,7 @@ export function callGraph(root: string, rootId: number | null, depth: number, di
           }
           if (d === 1) {
             const nm = nodes.get(key)?.label.split('::').pop() ?? '';
-            for (const r of unresolvedCallersStmt.all(nm, FANOUT) as Array<{ id: number; n: number }>) {
+            for (const r of unresolvedCallersStmt.all(nm, cb, cb, FANOUT) as Array<{ id: number; n: number }>) {
               const node = symNode(r.id, level);
               if (node) edges.set(`${node.id}>${key}`, { from: node.id, to: key, weight: r.n });
             }
@@ -511,12 +540,19 @@ export function moduleGraph(cb: number, depth: number, minEdge: number): Graph &
     used.add(a); used.add(b);
   }
 
-  const nodes: GNode[] = [...stats.entries()]
+  const allNodes: GNode[] = [...stats.entries()]
     .filter(([name]) => used.has(name) || stats.size <= 60)
     .map(([name, s]) => ({
       id: name, label: name, kind: 'module', group: name.split('/')[0],
       size: Math.min(48, 6 + Math.sqrt(s.symbols) * 0.6), title: `${s.files} files · ${s.symbols} symbols`,
     }));
 
-  return { nodes, edges, truncated: nodes.length > MAX_NODES, depth };
+  const truncated = allNodes.length > MAX_NODES;
+  const nodes = truncated
+    ? [...allNodes].sort((a, b) => (b.size ?? 0) - (a.size ?? 0)).slice(0, MAX_NODES)
+    : allNodes;
+  const kept = truncated ? new Set(nodes.map(n => n.id)) : null;
+  const keptEdges = kept ? edges.filter(e => kept.has(e.from) && kept.has(e.to)) : edges;
+
+  return { nodes, edges: keptEdges, truncated, depth };
 }

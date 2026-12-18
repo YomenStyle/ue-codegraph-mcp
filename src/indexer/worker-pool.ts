@@ -43,7 +43,7 @@ class ParsePool {
   }
 
   private onWorkerFailure(w: Worker, err: unknown): void {
-    const job = this.inflight.get(w);
+    const failedJob = this.inflight.get(w);
     this.inflight.delete(w);
     this.workers = this.workers.filter(x => x !== w);
     this.idle = this.idle.filter(x => x !== w);
@@ -51,10 +51,14 @@ class ParsePool {
       this.broken = true;
       logger.warn(`Parse worker failed, falling back to inline parsing: ${err}`);
     }
-    // Re-run the lost job inline and drain whatever is still queued.
-    if (job) this.runInline(job);
-    for (const queued of this.queue.splice(0)) this.runInline(queued);
+    // Collect inflight jobs from other workers before shutdown() terminates them.
+    const orphaned = [...this.inflight.values()];
+    this.inflight.clear();
+    const queued = this.queue.splice(0);
     void this.shutdown();
+    if (failedJob) this.runInline(failedJob);
+    for (const j of orphaned) this.runInline(j);
+    for (const j of queued) this.runInline(j);
   }
 
   private runInline(job: Job): void {

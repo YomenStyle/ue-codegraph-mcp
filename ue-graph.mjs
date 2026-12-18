@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from 'child_process';
-import { resolve } from 'path';
+import { basename, resolve } from 'path';
 import { createServer } from './build/server.js';
 import { getDb, closeDb } from './build/db/database.js';
 import { indexCodebase, reindexPaths } from './build/indexer/pipeline.js';
@@ -9,6 +9,7 @@ import { shutdownParsePool } from './build/indexer/worker-pool.js';
 import { watchCodebase, startWatchingAll, stopAllWatchers } from './build/indexer/watcher.js';
 import { startViewer } from './build/viewer/server.js';
 import { scopeFromRow } from './build/indexer/file-discovery.js';
+import { pathKey } from './build/utils/path.js';
 import { findCallers, findCallees, findCallChain } from './build/graph/call-graph.js';
 import { getClassHierarchy } from './build/graph/inheritance-graph.js';
 import { getFileDependencies } from './build/graph/dependency-graph.js';
@@ -76,12 +77,12 @@ async function main() {
       }
 
       case 'index': {
-        const path = args[1];
+        const flags = args.slice(1).filter(a => a.startsWith('--'));
+        const positional = args.slice(1).filter(a => !a.startsWith('--'));
+        const path = positional[0];
         if (!path) { console.error('Error: path required\nUsage: ue-graph index <path> [name] [--headers-only]'); process.exit(1); }
-        const flags = args.filter(a => a.startsWith('--'));
-        const positional = args.filter(a => !a.startsWith('--'));
-        const name = positional[2] || path.split(/[\/]/).filter(Boolean).pop();
-        const type = positional[3] === 'engine' ? 'engine' : 'project';
+        const name = positional[1] || basename(resolve(path));
+        const type = positional[2] === 'engine' ? 'engine' : 'project';
         const headersOnly = flags.includes('--headers-only');
         const listFlag = (key) => {
           const f = flags.find(a => a.startsWith(`--${key}=`));
@@ -148,10 +149,9 @@ async function main() {
           console.log(`Deleted ${codebases.length} codebase(s):`);
           codebases.forEach(cb => console.log(`  [${cb.id}] ${cb.name}`));
         } else {
-          const id = parseInt(target);
           let cb;
-          if (!isNaN(id)) {
-            cb = db.prepare('SELECT id, name FROM codebases WHERE id = ?').get(id);
+          if (/^\d+$/.test(target)) {
+            cb = db.prepare('SELECT id, name FROM codebases WHERE id = ?').get(parseInt(target, 10));
           } else {
             cb = db.prepare('SELECT id, name FROM codebases WHERE name = ?').get(target);
           }
@@ -175,7 +175,8 @@ async function main() {
         keepAlive = true;
         const target = args[1] && !args[1].startsWith('--') ? args[1] : null;
         if (target) {
-          const cb = getQueries().listCodebases.all().find(c => resolve(c.root_path) === resolve(target));
+          const targetKey = pathKey(target);
+          const cb = getQueries().listCodebases.all().find(c => pathKey(c.root_path) === targetKey);
           if (!cb) { console.error('Not an indexed codebase. Run: ue-graph index <path> first'); process.exit(1); }
           watchCodebase(cb.root_path, !!cb.headers_only, scopeFromRow(cb));
           console.log(`Watching ${cb.root_path} (Ctrl+C to stop)`);
@@ -189,8 +190,15 @@ async function main() {
 
       case 'ui': case 'viewer': {
         keepAlive = true;
+        const portEq = args.find(a => a.startsWith('--port='));
         const pi = args.indexOf('--port');
-        const port = pi >= 0 ? parseInt(args[pi + 1]) : 4177;
+        const rawPort = portEq ? portEq.slice('--port='.length) : (pi >= 0 ? args[pi + 1] : null);
+        let port = 4177;
+        if (rawPort !== null) {
+          if (!/^\d+$/.test(rawPort)) { console.error(`Invalid --port value: '${rawPort}'`); process.exit(1); }
+          port = parseInt(rawPort, 10);
+          if (port < 1 || port > 65535) { console.error(`Port out of range (1-65535): ${port}`); process.exit(1); }
+        }
         const viewer = await startViewer(port);
         console.log(`UE CodeGraph viewer: ${viewer.url}  (Ctrl+C to stop)`);
         if (!args.includes('--no-open')) openBrowser(viewer.url);
@@ -204,7 +212,17 @@ async function main() {
         const db = getDb();
         const queries = getQueries();
 
-        const cls = queries.getSymbolsByName.all({ name: className }).find(s => s.kind === 'class' || s.kind === 'struct');
+        const cls = db.prepare(`
+          SELECT s.*, f.absolute_path as file_path
+          FROM symbols s
+          JOIN files f ON s.file_id = f.id
+          JOIN codebases c ON c.id = f.codebase_id
+          WHERE s.name = ? AND s.kind IN ('class', 'struct', 'interface')
+          ORDER BY (SELECT COUNT(*) FROM symbols m WHERE m.parent_symbol_id = s.id) DESC,
+                   CASE WHEN c.type = 'project' THEN 0 ELSE 1 END,
+                   s.id
+          LIMIT 1
+        `).get(className);
         if (!cls) { console.error(`Class '${className}' not found`); break; }
 
         console.log(`# ${className}`);
@@ -344,7 +362,7 @@ async function main() {
           if (iface.events.length) { console.log(`\n  Events:`); iface.events.forEach(e => console.log(`    ${e.symbolName} [${e.specifiers.join(', ')}]`)); }
           if (iface.delegates.length) { console.log(`\n  Delegates:`); iface.delegates.forEach(d => console.log(`    ${d.symbolName} [${d.specifiers.join(', ')}]`)); }
         } else {
-          const items = findBlueprintExposed(1);
+          const items = findBlueprintExposed(undefined);
           if (items.length === 0) { console.log('No Blueprint-exposed items found.'); break; }
           console.log(`Blueprint-exposed (${items.length}):`);
           items.forEach(b => console.log(`  ${b.macroType} ${b.symbolName || '?'} [${b.specifiers.join(', ')}]  ${b.filePath}:${b.lineNumber}`));
@@ -374,8 +392,10 @@ async function main() {
 
       case 'code': {
         const pattern = args[1];
-        if (!pattern) { console.error('Usage: ue-graph code <pattern>'); process.exit(1); }
-        const results = searchCode(pattern, parseInt(args[2]) || 1, parseInt(args[3]) || 50);
+        if (!pattern) { console.error('Usage: ue-graph code <pattern> [codebase_id] [max_results]'); process.exit(1); }
+        const codebaseId = args[2] && /^\d+$/.test(args[2]) ? parseInt(args[2], 10) : undefined;
+        const maxResults = parseInt(args[3], 10) || 50;
+        const results = searchCode(pattern, codebaseId, maxResults);
         if (results.length === 0) { console.log(`No matches for '${pattern}'`); break; }
         console.log(`Code matches for '${pattern}' (${results.length}):`);
         results.forEach(r => console.log(`  ${r.filePath}:${r.lineNumber}  ${r.lineContent}`));

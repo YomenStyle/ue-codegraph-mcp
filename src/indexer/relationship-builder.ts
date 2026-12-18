@@ -86,8 +86,18 @@ export function extractIncludes(source: string): ExtractedInclude[] {
   return includes;
 }
 
+const PRIMITIVE_TYPES = new Set([
+  'void', 'bool', 'char', 'short', 'int', 'long', 'float', 'double', 'auto', 'wchar_t', 'char8_t', 'char16_t', 'char32_t',
+  'int8', 'int16', 'int32', 'int64', 'uint8', 'uint16', 'uint32', 'uint64',
+  'int8_t', 'int16_t', 'int32_t', 'int64_t', 'uint8_t', 'uint16_t', 'uint32_t', 'uint64_t',
+  'size_t', 'ssize_t', 'ptrdiff_t', 'intptr_t', 'uintptr_t', 'SIZE_T', 'SSIZE_T', 'PTRINT', 'UPTRINT',
+  'TCHAR', 'ANSICHAR', 'WIDECHAR', 'UTF8CHAR', 'UTF16CHAR', 'UTF32CHAR',
+]);
+
 /**
- * Extract symbol references (identifiers) from AST for cross-referencing
+ * Extract symbol references from AST for cross-referencing:
+ * - all non-primitive `type_identifier` nodes (enables cross-file class/struct/enum/typedef references)
+ * - `identifier` / `field_identifier` matching same-file declared symbols
  */
 export function extractReferences(
   tree: Parser.Tree,
@@ -98,10 +108,12 @@ export function extractReferences(
   const lines = source.split('\n');
 
   function visit(node: Parser.SyntaxNode): void {
-    if (
-      (node.type === 'identifier' || node.type === 'type_identifier' || node.type === 'field_identifier') &&
-      knownSymbolNames.has(node.text)
-    ) {
+    const isTypeRef = node.type === 'type_identifier' && node.text.length > 1 && !PRIMITIVE_TYPES.has(node.text);
+    const isLocalRef =
+      (node.type === 'identifier' || node.type === 'field_identifier') &&
+      knownSymbolNames.has(node.text);
+
+    if (isTypeRef || isLocalRef) {
       const line = node.startPosition.row;
       refs.push({
         symbolName: node.text,
@@ -167,18 +179,30 @@ function extractCalleeName(node: Parser.SyntaxNode): string | null {
   }
   if (node.type === 'field_expression') {
     const field = node.childForFieldName('field');
-    return field?.text || null;
+    if (!field) return null;
+    if (field.type === 'template_method') {
+      return field.childForFieldName('name')?.text || null;
+    }
+    return field.text || null;
   }
   if (node.type === 'qualified_identifier') {
+    const nameNode = node.childForFieldName('name');
+    if (nameNode?.type === 'template_function') {
+      const scope = node.childForFieldName('scope')?.text;
+      const base = nameNode.childForFieldName('name')?.text;
+      return base ? (scope ? `${scope}::${base}` : base) : null;
+    }
     return node.text;
   }
-  if (node.type === 'template_function') {
+  if (node.type === 'template_function' || node.type === 'template_method') {
     const name = node.childForFieldName('name');
     return name?.text || null;
   }
-  // Pointer-to-member calls, etc
+  // Pointer-to-member calls, etc (guarded against self-recursion on error nodes)
   if (node.type === 'pointer_expression') {
-    return extractCalleeName(node.children[1] || node);
+    const inner = node.childForFieldName('argument') || node.children[1];
+    if (!inner || inner === node) return null;
+    return extractCalleeName(inner);
   }
   return node.text || null;
 }

@@ -2,6 +2,7 @@ import path from 'path';
 import type Database from 'better-sqlite3';
 import { getDb, prep } from '../db/database.js';
 import { logger } from '../utils/logger.js';
+import { IS_WIN } from '../utils/path.js';
 
 /**
  * What an incremental run touched. Resolution is limited to rows that could be affected:
@@ -51,12 +52,17 @@ function resolveIncludes(
     'SELECT id, relative_path FROM files WHERE codebase_id = ?'
   ).all(codebaseId) as Array<{ id: number; relative_path: string }>;
 
-  const norm = (p: string) => p.replace(/\\/g, '/');
+  const norm = (p: string) => {
+    const s = p.replace(/\\/g, '/');
+    return IS_WIN ? s.toLowerCase() : s;
+  };
   const byRelative = new Map<string, number>();
+  const dirByFileId = new Map<number, string>();
   const byFilename = new Map<string, Array<{ id: number; rel: string }>>();
   for (const f of files) {
     const rel = norm(f.relative_path);
     byRelative.set(rel, f.id);
+    dirByFileId.set(f.id, path.posix.dirname(rel));
     const name = path.posix.basename(rel);
     let list = byFilename.get(name);
     if (!list) byFilename.set(name, (list = []));
@@ -72,18 +78,30 @@ function resolveIncludes(
   const updates: Array<{ includeId: number; fileId: number }> = [];
   const touched = new Set<number>();
 
-  for (const inc of unresolved) {
-    const includePath = norm(inc.included_path);
-    const filename = path.posix.basename(includePath);
-    if (scope && !scope.fileIds.has(inc.file_id) && !scope.basenames.has(filename)) continue;
+  const normBasenames = scope ? new Set([...scope.basenames].map(b => IS_WIN ? b.toLowerCase() : b)) : null;
 
-    let resolvedId = byRelative.get(includePath);
+  for (const inc of unresolved) {
+    const rawInclude = norm(inc.included_path);
+    const includePath = path.posix.normalize(rawInclude);
+    const filename = path.posix.basename(includePath);
+    if (scope && !scope.fileIds.has(inc.file_id) && !normBasenames!.has(filename)) continue;
+
+    // 1. Relative to the including file's directory (handles `../Other.h`, `./Sibling.h`)
+    let resolvedId: number | undefined;
+    const baseDir = dirByFileId.get(inc.file_id);
+    if (baseDir && baseDir !== '.') {
+      resolvedId = byRelative.get(path.posix.normalize(path.posix.join(baseDir, rawInclude)));
+    }
+    // 2. Exact codebase-relative match
+    if (!resolvedId) resolvedId = byRelative.get(includePath);
+    // 3. Basename + path-segment-boundary suffix match (avoids `MyAI/Actor.h` matching `AI/Actor.h`)
     if (!resolvedId) {
       const candidates = byFilename.get(filename);
       if (candidates) {
+        const cleanSuffix = includePath.replace(/^(?:\.\.\/|\.\/)+/, '');
         resolvedId = candidates.length === 1
           ? candidates[0].id
-          : candidates.find(c => c.rel.endsWith(includePath))?.id;
+          : candidates.find(c => c.rel === cleanSuffix || c.rel.endsWith('/' + cleanSuffix))?.id;
       }
     }
     if (resolvedId && resolvedId !== inc.file_id) {
@@ -93,7 +111,7 @@ function resolveIncludes(
   }
 
   const stmt = prep('UPDATE includes SET resolved_file_id = ? WHERE id = ?');
-  db.transaction(() => { for (const u of updates) stmt.run(u.fileId, u.includeId); })();
+  db.transaction(() => { for (const u of updates) stmt.run(u.fileId, u.includeId); }).immediate();
   return { resolved: updates.length, touched };
 }
 
@@ -140,12 +158,36 @@ class Ranker {
     const key = `${kinds ?? '*'}|${name}`;
     let list = this.candCache.get(key);
     if (!list) {
-      const rows = prep(
-        `SELECT s.id, s.file_id AS fileId, f.relative_path AS rel
-         FROM symbols s JOIN files f ON f.id = s.file_id
-         WHERE s.name = ? AND f.codebase_id = ? ${kinds ? `AND s.kind IN ${kinds}` : ''}
-         ORDER BY s.id LIMIT ${CANDIDATE_CAP}`
-      ).all(name, this.codebaseId) as Array<{ id: number; fileId: number; rel: string }>;
+      const kindSql = kinds ? `AND s.kind IN ${kinds}` : '';
+      let rows: Array<{ id: number; fileId: number; rel: string }> = [];
+      if (name.includes('::')) {
+        // Qualified calls like `AActor::BeginPlay` or `FMath::Clamp`: match qualified_name first.
+        rows = prep(
+          `SELECT s.id, s.file_id AS fileId, f.relative_path AS rel
+           FROM symbols s JOIN files f ON f.id = s.file_id
+           WHERE s.qualified_name = ? AND f.codebase_id = ? ${kindSql}
+           ORDER BY s.id LIMIT ${CANDIDATE_CAP}`
+        ).all(name, this.codebaseId) as Array<{ id: number; fileId: number; rel: string }>;
+        if (rows.length === 0) {
+          // Fallback for `Super::BeginPlay` or namespace-qualified calls: match trailing symbol name.
+          const tail = name.slice(name.lastIndexOf('::') + 2);
+          if (tail) {
+            rows = prep(
+              `SELECT s.id, s.file_id AS fileId, f.relative_path AS rel
+               FROM symbols s JOIN files f ON f.id = s.file_id
+               WHERE s.name = ? AND f.codebase_id = ? ${kindSql}
+               ORDER BY s.id LIMIT ${CANDIDATE_CAP}`
+            ).all(tail, this.codebaseId) as Array<{ id: number; fileId: number; rel: string }>;
+          }
+        }
+      } else {
+        rows = prep(
+          `SELECT s.id, s.file_id AS fileId, f.relative_path AS rel
+           FROM symbols s JOIN files f ON f.id = s.file_id
+           WHERE s.name = ? AND f.codebase_id = ? ${kindSql}
+           ORDER BY s.id LIMIT ${CANDIDATE_CAP}`
+        ).all(name, this.codebaseId) as Array<{ id: number; fileId: number; rel: string }>;
+      }
       list = rows.map(r => ({ id: r.id, fileId: r.fileId, stem: stemOf(r.rel) }));
       this.candCache.set(key, list);
     }
@@ -287,7 +329,7 @@ function relink(
       const id = ranker.pick(name, spec.kinds, fid);
       if (id !== null) update.run({ id, fid, name });
     }
-  })();
+  }).immediate();
 }
 
 /**

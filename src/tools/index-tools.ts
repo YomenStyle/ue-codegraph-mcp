@@ -9,6 +9,7 @@ import { scopeFromRow, CodebaseScope } from '../indexer/file-discovery.js';
 import { getConfig } from '../config.js';
 import path from 'path';
 import { startViewer } from '../viewer/server.js';
+import { normalizePath, pathKey } from '../utils/path.js';
 
 function scopeLines(cb: Record<string, unknown>): string[] {
   const s = scopeFromRow(cb as { include_dirs?: string | null; exclude_patterns?: string | null });
@@ -47,7 +48,7 @@ export function registerIndexTools(server: McpServer): void {
         // Either list given => replace the stored scope (the one left out keeps its stored value); neither => keep.
         let scope: CodebaseScope | undefined;
         if (include_dirs !== undefined || exclude !== undefined) {
-          const stored = (getQueries().getCodebaseByPath.get({ rootPath: path.resolve(rootPath) }) as Record<string, string | null> | undefined);
+          const stored = (getQueries().getCodebaseByPath.get({ rootPath: normalizePath(rootPath) }) as Record<string, string | null> | undefined);
           const prev = stored ? scopeFromRow(stored) : {};
           scope = {
             includeDirs: include_dirs !== undefined ? include_dirs : prev.includeDirs,
@@ -57,7 +58,7 @@ export function registerIndexTools(server: McpServer): void {
 
         const result = await indexCodebase(rootPath, codebaseName, codebaseType, headers_only ?? false, scope);
         if (getConfig().watch) {
-          const row = getQueries().getCodebaseByPath.get({ rootPath: path.resolve(rootPath) }) as Record<string, string | null> | undefined;
+          const row = getQueries().getCodebaseByPath.get({ rootPath: normalizePath(rootPath) }) as Record<string, string | null> | undefined;
           watchCodebase(rootPath, headers_only ?? false, row ? scopeFromRow(row) : undefined);
         }
 
@@ -113,7 +114,7 @@ export function registerIndexTools(server: McpServer): void {
                 `Files: ${fileCount}${parseErrorCount > 0 ? ` (${parseErrorCount} parse errors)` : ''}`,
                 `Symbols: ${symbolCount}`,
                 `UE Macros: ${macroCount}`,
-                `Watching: ${listWatched().includes(path.resolve(codebase.root_path as string)) ? 'yes (auto re-index on save)' : 'no'}`,
+                `Watching: ${listWatched().some(w => pathKey(w) === pathKey(codebase.root_path as string)) ? 'yes (auto re-index on save)' : 'no'}`,
               ].join('\n'),
             }],
           };

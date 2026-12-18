@@ -1,6 +1,16 @@
 # Patch Notes
 
 ## Unreleased
+- Fix: SQLite WAL 동시 쓰기 경합(`database is locked`) 수정 (`busy_timeout` 선설정 및 쓰기 트랜잭션 `BEGIN IMMEDIATE` 전환, `closeDb` 시 캐시된 Statement 초기화)
+- Fix: `macro-extractor.ts` 괄호 깊이 스캐너 도입으로 `meta=(...)`/`ClassGroup=(...)` 뒤 지정자 잘림 수정
+- Fix: `symbol-extractor.ts` `#if/#ifdef` 전처리기 블록 내부 선언 및 포인터/참조/배열 필드 추출 추가, 비정상 AST 무한 루프/재귀 가드 추가
+- Fix: 크로스 파일 타입 참조(`type_identifier`) 추출로 `find_references` 크로스 파일 동작 복구
+- Fix: `Super::`/`Class::` 한정 호출 및 템플릿 멤버 호출(`FindComponentByClass<T>()`) 해석, `find_call_chain` 중간 경로 전체 반환
+- Fix: `search_symbols` FTS5 구두점/예약어/소멸자(`~Class`) 처리 및 `kind` SQL 필터링, `search_code` 프로젝트 우선 조기 종료로 LIKE 검색 속도 개선
+- Fix: Windows 경로 대소문자/슬래시 정규화(`src/utils/path.ts`), `../` include 및 세그먼트 경계 해석, 워커 크래시 시 inflight 데드락 수정, 워처 범위 변경 시 자동 재시작
+- Fix: `get_blueprint_interface`(`BlueprintType` vs `Blueprintable`, `BlueprintAssignable` 델리게이트 분류), `analyze_class`/`get_class_hierarchy` 중복·정렬 개선, `ue-graph.mjs` CLI 파싱 버그, 뷰어 URL/파라미터 검증·`moduleGraph` 절단·`parse_error` 노출
+- Fix: `find_ue_macros`, `find_blueprint_exposed`, `search_code` 및 CLI(`blueprint`, `code`)에서 `codebase_id` 기본값 `1` 하드코딩을 제거해 생략 시 전체 코드베이스(프로젝트 우선)를 조회하도록 수정
+- Test: `test/parser.test.mjs`, `test/audit-fixes.test.mjs` 추가
 - Fix: 32KB(32,768 UTF-16 단위) 초과 파일에서 `tree-sitter@0.21.1`이 `Error: Invalid argument`를 던지며 심볼이 전부 비던 문제 수정 (`parser.parse`에 `bufferSize` 전달)
 - Fix: UE 5.x 매크로(`UE_DEPRECATED*`, `UE_EXPERIMENTAL`, `UE_INTERNAL`, `GENERATED_USTRUCT_BODY`, `GENERATED_IINTERFACE_BODY`, `GENERATED_UINTERFACE_BODY`, `PURE_VIRTUAL`, `PRAGMA_DISABLE/ENABLE_*`)가 클래스 본문을 `ERROR` 노드로 깨뜨리던 문제 수정
 - Fix: 매크로 인자 문자열 리터럴 안의 짝 없는 괄호(예: UE 5.9 `World.h`의 `UE_DEPRECATED`)가 이후 줄을 통째로 지우던 전처리 버그 수정
