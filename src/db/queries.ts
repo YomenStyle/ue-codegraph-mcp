@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { getDb } from './database.js';
+import { IS_WIN } from '../utils/path.js';
 
 export interface PreparedQueries {
   // Codebases
@@ -88,6 +89,7 @@ export function resetQueries(): void {
 }
 
 function prepareAll(db: Database.Database): PreparedQueries {
+  const pathEq = IS_WIN ? 'COLLATE NOCASE' : '';
   return {
     // Codebases
     insertCodebase: db.prepare(
@@ -95,7 +97,7 @@ function prepareAll(db: Database.Database): PreparedQueries {
        VALUES (@name, @rootPath, @type, @headersOnly, @includeDirs, @excludePatterns)`
     ),
     getCodebaseByPath: db.prepare(
-      `SELECT * FROM codebases WHERE root_path = @rootPath`
+      `SELECT * FROM codebases WHERE root_path = @rootPath ${pathEq}`
     ),
     getCodebaseById: db.prepare(
       `SELECT * FROM codebases WHERE id = @id`
@@ -116,7 +118,7 @@ function prepareAll(db: Database.Database): PreparedQueries {
        VALUES (@codebaseId, @relativePath, @absolutePath, @contentHash, @mtime, @fileSize, @parseError)`
     ),
     getFileByPath: db.prepare(
-      `SELECT * FROM files WHERE codebase_id = @codebaseId AND absolute_path = @absolutePath`
+      `SELECT * FROM files WHERE codebase_id = @codebaseId AND absolute_path = @absolutePath ${pathEq}`
     ),
     getFileById: db.prepare(
       `SELECT * FROM files WHERE id = @id`

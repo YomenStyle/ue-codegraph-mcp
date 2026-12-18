@@ -1,4 +1,5 @@
 import { getDb } from '../db/database.js';
+import { IS_WIN, normalizePath } from '../utils/path.js';
 
 export interface DependencyInfo {
   filePath: string;
@@ -16,11 +17,13 @@ export interface DependencyTree {
 
 export function getFileDependencies(filePath: string, maxDepth = 3): DependencyTree {
   const db = getDb();
+  const normalized = normalizePath(filePath);
+  const pathEq = IS_WIN ? 'COLLATE NOCASE' : '';
 
   // Find file
   const file = db.prepare(
-    `SELECT id, absolute_path FROM files WHERE absolute_path = ?`
-  ).get(filePath) as { id: number; absolute_path: string } | undefined;
+    `SELECT id, absolute_path FROM files WHERE absolute_path = ? ${pathEq}`
+  ).get(normalized) as { id: number; absolute_path: string } | undefined;
 
   if (!file) {
     return { filePath, includes: [], includedBy: [] };
@@ -61,10 +64,12 @@ export function getFileDependencies(filePath: string, maxDepth = 3): DependencyT
 
 export function getTransitiveDependencies(filePath: string, maxDepth = 5): string[] {
   const db = getDb();
+  const normalized = normalizePath(filePath);
+  const pathEq = IS_WIN ? 'COLLATE NOCASE' : '';
 
   const file = db.prepare(
-    `SELECT id FROM files WHERE absolute_path = ?`
-  ).get(filePath) as { id: number } | undefined;
+    `SELECT id FROM files WHERE absolute_path = ? ${pathEq}`
+  ).get(normalized) as { id: number } | undefined;
 
   if (!file) return [];
 
@@ -82,7 +87,7 @@ export function getTransitiveDependencies(filePath: string, maxDepth = 5): strin
       JOIN includes i ON i.file_id = dc.file_id
       WHERE i.resolved_file_id IS NOT NULL
         AND dc.depth < ?
-        AND dc.visited NOT LIKE '%|' || CAST(i.resolved_file_id AS TEXT) || '|%'
+        AND instr(dc.visited, '|' || CAST(i.resolved_file_id AS TEXT) || '|') = 0
     )
     SELECT DISTINCT f.absolute_path
     FROM dep_chain dc

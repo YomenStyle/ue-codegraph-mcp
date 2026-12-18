@@ -47,11 +47,7 @@ export function registerSearchTools(server: McpServer): void {
     },
     async ({ query, kind, max_results }) => {
       try {
-        let results = searchSymbols(query, max_results);
-
-        if (kind) {
-          results = results.filter(r => r.kind === kind);
-        }
+        const results = searchSymbols(query, max_results, kind);
 
         if (results.length === 0) {
           return { content: [{ type: 'text' as const, text: `No symbols found matching '${query}'` }] };
@@ -82,7 +78,7 @@ export function registerSearchTools(server: McpServer): void {
     'Search through indexed code using text pattern matching.',
     {
       pattern: z.string().describe('Text pattern to search for'),
-      codebase_id: z.number().optional().default(1).describe('Codebase ID'),
+      codebase_id: z.number().optional().describe('Codebase ID (searches all codebases if omitted, project first)'),
       max_results: z.number().optional().default(50).describe('Maximum results'),
     },
     async ({ pattern, codebase_id, max_results }) => {

@@ -5,6 +5,7 @@ import { getQueries } from '../db/queries.js';
 import { isIndexablePath, scopeFromRow, CodebaseScope } from './file-discovery.js';
 import { indexCodebase, reindexPaths } from './pipeline.js';
 import { logger } from '../utils/logger.js';
+import { normalizePath, pathKey } from '../utils/path.js';
 
 interface WatchedCodebase {
   id: number;
@@ -28,8 +29,8 @@ export class CodebaseWatcher {
 
   constructor(
     readonly root: string,
-    private readonly headersOnly: boolean,
-    private readonly scope?: CodebaseScope,
+    readonly headersOnly: boolean,
+    readonly scope?: CodebaseScope,
     private readonly onIndexed?: (summary: string) => void,
   ) {}
 
@@ -97,13 +98,18 @@ export class CodebaseWatcher {
 
 const watchers = new Map<string, CodebaseWatcher>();
 
-/** Start watching a codebase root (idempotent). */
+const scopeSignature = (scope?: CodebaseScope): string =>
+  JSON.stringify({ includeDirs: scope?.includeDirs ?? [], excludePatterns: scope?.excludePatterns ?? [] });
+
+/** Start watching a codebase root (restarts if headersOnly or scope changed). */
 export function watchCodebase(root: string, headersOnly: boolean, scope?: CodebaseScope): CodebaseWatcher {
-  const key = path.resolve(root);
+  const normalized = normalizePath(root);
+  const key = pathKey(normalized);
   let w = watchers.get(key);
-  if (!w || !w.active) {
+  const changed = !!w && (w.headersOnly !== headersOnly || scopeSignature(w.scope) !== scopeSignature(scope));
+  if (!w || !w.active || changed) {
     w?.stop();
-    w = new CodebaseWatcher(key, headersOnly, scope);
+    w = new CodebaseWatcher(normalized, headersOnly, scope);
     watchers.set(key, w);
     w.start();
   }
@@ -116,7 +122,7 @@ export function stopAllWatchers(): void {
 }
 
 export function listWatched(): string[] {
-  return [...watchers.entries()].filter(([, w]) => w.active).map(([k]) => k);
+  return [...watchers.values()].filter(w => w.active).map(w => w.root);
 }
 
 /**

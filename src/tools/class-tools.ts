@@ -11,14 +11,27 @@ export function registerClassTools(server: McpServer): void {
     'Get detailed analysis of a C++ class including methods, properties, UE macros, inheritance, and Blueprint exposure.',
     {
       class_name: z.string().describe('Name of the class to analyze'),
+      codebase_id: z.number().optional().describe('Optional codebase ID to restrict lookup'),
     },
-    async ({ class_name }) => {
+    async ({ class_name, codebase_id }) => {
       try {
         const db = getDb();
         const queries = getQueries();
 
-        // Find class symbol
-        const classSymbols = queries.getSymbolsByName.all({ name: class_name }) as Array<{
+        // Pick the real definition deterministically: highest member count first, then project before engine.
+        const classSymbol = db.prepare(`
+          SELECT s.id, s.name, s.kind, f.absolute_path as file_path, s.line_start, s.line_end, s.qualified_name
+          FROM symbols s
+          JOIN files f ON s.file_id = f.id
+          JOIN codebases c ON c.id = f.codebase_id
+          WHERE s.name = @name
+            AND s.kind IN ('class', 'struct', 'interface')
+            AND (@cb IS NULL OR f.codebase_id = @cb)
+          ORDER BY (SELECT COUNT(*) FROM symbols m WHERE m.parent_symbol_id = s.id) DESC,
+                   CASE WHEN c.type = 'project' THEN 0 ELSE 1 END,
+                   s.id
+          LIMIT 1
+        `).get({ name: class_name, cb: codebase_id ?? null }) as {
           id: number;
           name: string;
           kind: string;
@@ -26,9 +39,8 @@ export function registerClassTools(server: McpServer): void {
           line_start: number;
           line_end: number;
           qualified_name: string;
-        }>;
+        } | undefined;
 
-        const classSymbol = classSymbols.find(s => s.kind === 'class' || s.kind === 'struct');
         if (!classSymbol) {
           return { content: [{ type: 'text' as const, text: `Class '${class_name}' not found` }], isError: true };
         }

@@ -10,6 +10,8 @@ import { getDb, closeDb } from '../build/db/database.js';
 import { indexCodebase, reindexPaths } from '../build/indexer/pipeline.js';
 import { isIndexablePath } from '../build/indexer/file-discovery.js';
 import { shutdownParsePool } from '../build/indexer/worker-pool.js';
+import { findBlueprintExposed } from '../build/ue/blueprint-analyzer.js';
+import { searchCode } from '../build/graph/cross-reference.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ue-codegraph-scope-'));
 const project = path.join(tmp, 'Client');
@@ -90,4 +92,43 @@ test('overlapping codebases keep separate rows and are all updated by reindexPat
     const n = db.prepare(`SELECT COUNT(*) AS n FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.codebase_id = ? AND s.name = 'AExtra'`).get(id).n;
     assert.equal(n, 1);
   }
+});
+
+test('omitting codebaseId searches all codebases (even when ID 1 is deleted) and orders project before engine', async () => {
+  // Remove earlier codebases so new AUTOINCREMENT IDs are > 1.
+  db.prepare('DELETE FROM codebases').run();
+
+  const engineDir = path.join(tmp, 'Engine');
+  const projDir = path.join(tmp, 'Game');
+  fs.mkdirSync(engineDir, { recursive: true });
+  fs.mkdirSync(projDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(engineDir, 'EngineActor.h'),
+    'UCLASS()\nclass AEngineActor : public UObject\n{\n  GENERATED_BODY()\npublic:\n  UFUNCTION(BlueprintCallable)\n  void SharedTokenFunc();\n};\n',
+  );
+  fs.writeFileSync(
+    path.join(projDir, 'GameActor.h'),
+    'UCLASS()\nclass AGameActor : public UObject\n{\n  GENERATED_BODY()\npublic:\n  UFUNCTION(BlueprintCallable)\n  void SharedTokenFunc();\n};\n',
+  );
+
+  // Index engine first so engine gets the lower codebase_id.
+  const eng = await indexCodebase(engineDir, 'Eng', 'engine');
+  const proj = await indexCodebase(projDir, 'Game', 'project');
+  assert.ok(eng.codebaseId > 1 && proj.codebaseId > eng.codebaseId);
+
+  const bpAll = findBlueprintExposed(undefined, 'UFUNCTION', 10);
+  assert.equal(bpAll.length, 2, 'omitted codebaseId must search all codebases');
+  assert.ok(bpAll[0].filePath.endsWith('GameActor.h'), 'project results must appear before engine results');
+
+  const bpEng = findBlueprintExposed(eng.codebaseId, 'UFUNCTION', 10);
+  assert.equal(bpEng.length, 1);
+  assert.ok(bpEng[0].filePath.endsWith('EngineActor.h'));
+
+  const codeAll = searchCode('SharedTokenFunc', undefined, 10);
+  assert.ok(codeAll.length >= 2);
+  assert.ok(codeAll[0].filePath.endsWith('GameActor.h'), 'searchCode must order project before engine when omitted');
+
+  const codeEng = searchCode('SharedTokenFunc', eng.codebaseId, 10);
+  assert.ok(codeEng.length >= 1);
+  assert.ok(codeEng.every(r => r.filePath.endsWith('EngineActor.h')));
 });

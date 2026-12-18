@@ -11,6 +11,7 @@ import { getParsePool } from './worker-pool.js';
 import type { ParsedFile } from './parse-task.js';
 import { ProgressTracker } from '../utils/progress.js';
 import { logger } from '../utils/logger.js';
+import { normalizePath } from '../utils/path.js';
 
 export interface IndexResult {
   codebaseId: number;
@@ -65,7 +66,7 @@ export function indexCodebase(
   headersOnly = false,
   scope?: CodebaseScope,
 ): Promise<IndexResult> {
-  return withIndexLock(() => runIndexCodebase(path.resolve(rootPath), name, type, headersOnly, scope));
+  return withIndexLock(() => runIndexCodebase(normalizePath(rootPath), name, type, headersOnly, scope));
 }
 
 async function runIndexCodebase(
@@ -183,7 +184,7 @@ async function applyChanges(
   // --- 2. Remove deleted files ---
   if (deletedIds.length > 0) {
     const del = prep('DELETE FROM files WHERE id = ?');
-    db.transaction(() => { for (const id of deletedIds) del.run(id); })();
+    db.transaction(() => { for (const id of deletedIds) del.run(id); }).immediate();
   }
 
   // --- 3. Parse (workers) + store (main thread), one batch ahead ---
@@ -210,7 +211,7 @@ async function applyChanges(
         if (!parsed[k].parsed) out.failed++;
         progress.increment();
       });
-    })();
+    }).immediate();
   }
   progress.finish();
 
@@ -444,12 +445,11 @@ function insertCalls(
   let count = 0;
   for (const call of calls) {
     const callerSymbolId = symbolIdMap.get(call.callerName) || null;
-    const calleeSymbolId = symbolIdMap.get(call.calleeName) || null;
-
+    // Leave calleeSymbolId null so resolver.ts links exclusively to FUNCTION_KINDS (avoids binding to same-named struct/field).
     queries.insertCall.run({
       callerSymbolId,
       calleeName: call.calleeName,
-      calleeSymbolId,
+      calleeSymbolId: null,
       fileId,
       lineNumber: call.lineNumber,
       callerName: call.callerName,
@@ -538,9 +538,9 @@ export function reindexPaths(paths: string[], opts: { force?: boolean } = {}): P
 
     const perCodebase = new Map<number, { toIndex: DiscoveredFile[]; deleted: number[] }>();
 
-    for (const raw of new Set(paths.map(p => path.resolve(p)))) {
+    for (const raw of new Set(paths.map(p => normalizePath(p)))) {
       // Codebases may overlap (e.g. one for Source/, one for the whole project): update every one that holds the file.
-      const owners = codebases.filter(c => isInside(path.resolve(c.root_path), raw));
+      const owners = codebases.filter(c => isInside(normalizePath(c.root_path), raw));
       if (owners.length === 0) { outside++; continue; }
 
       let stat: fs.Stats | null = null;

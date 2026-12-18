@@ -7,7 +7,7 @@ export function registerBlueprintTools(server: McpServer): void {
     'find_blueprint_exposed',
     'Find all Blueprint-exposed functions and properties across the codebase.',
     {
-      codebase_id: z.number().optional().default(1).describe('Codebase ID'),
+      codebase_id: z.number().optional().describe('Codebase ID (searches all codebases if omitted, project first)'),
       macro_type: z.enum(['UFUNCTION', 'UPROPERTY']).optional().describe('Filter by macro type'),
       max_results: z.number().optional().default(100).describe('Maximum results'),
     },
@@ -42,10 +42,11 @@ export function registerBlueprintTools(server: McpServer): void {
     'Get the complete Blueprint interface for a class (all BP-exposed functions, properties, events, delegates).',
     {
       class_name: z.string().describe('Name of the class to analyze'),
+      codebase_id: z.number().optional().describe('Optional codebase ID to restrict lookup'),
     },
-    async ({ class_name }) => {
+    async ({ class_name, codebase_id }) => {
       try {
-        const iface = getBlueprintInterface(class_name);
+        const iface = getBlueprintInterface(class_name, codebase_id);
 
         if (!iface.filePath) {
           return { content: [{ type: 'text' as const, text: `Class '${class_name}' not found` }], isError: true };

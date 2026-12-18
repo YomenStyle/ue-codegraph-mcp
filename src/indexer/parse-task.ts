@@ -42,7 +42,14 @@ export function parseTask(absolutePath: string): ParsedFile {
   const { tree, source, originalSource } = parseResult;
   try {
     const symbols = extractSymbols(tree, source);
-    const knownNames = new Set(symbols.map(s => s.name));
+    const knownNames = new Set<string>();
+    const collectNames = (list: ExtractedSymbol[]) => {
+      for (const s of list) {
+        knownNames.add(s.name);
+        if (s.children.length > 0) collectNames(s.children);
+      }
+    };
+    collectNames(symbols);
 
     return {
       absolutePath,
